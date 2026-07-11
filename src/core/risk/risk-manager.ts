@@ -4,6 +4,7 @@ import { logger } from '../../utils/logger.js';
 import type { AccountStatus } from '../../types/market.types.js';
 import { cooldownManager } from './cooldown-manager.js';
 import { RiskOfRuinCalculator } from './risk-of-ruin.js';
+import { alertManager } from '../../monitoring/alert-manager.js';
 
 import { env } from '../../config/env.js';
 
@@ -17,7 +18,7 @@ export class RiskManager {
   
   private maxDailyLossPercent = -Math.abs(env.MAX_DRAWDOWN_PERCENT); // Circuit Breaker dinamis dari .env
   private maxLossStreak = env.MAX_CONSECUTIVE_LOSS; // Configurable from .env
-  private maxLeverage = 500; 
+  private maxLeverage = 10; // Aligned with order.executor.ts hard cap
   private minConfidenceScore = 40; 
 
   // Track account health for Risk of Ruin calculation
@@ -45,7 +46,8 @@ export class RiskManager {
         riskOfRuin: riskOfRuin.riskOfRuinPercent,
         verdict: riskOfRuin.verdict 
       }, '🚨 RISK OF RUIN CRITICAL: Account survival at risk');
-      cooldownManager.startCooldown(480, 'Risk of Ruin critical - 8 hour cooldown'); // 8 hours
+      alertManager.sendAlert(`CRITICAL: Risk of Ruin is too high (${riskOfRuin.riskOfRuinPercent})! ${riskOfRuin.recommendation}`, 'HIGH').catch(err => logger.error({ error: err.message }, 'Failed to send alert'));
+      cooldownManager.startCooldown(60, 'Risk of Ruin critical - 1 hour cooldown (micro account)');
       return { 
         ...decision, 
         decision: TradeAction.SKIP, 
@@ -65,7 +67,8 @@ export class RiskManager {
 
     if (account.daily_pnl <= this.maxDailyLossPercent) {
       logger.fatal({ pnl: account.daily_pnl }, '🚨 CIRCUIT BREAKER TRIGGERED: Daily loss limit reached.');
-      cooldownManager.startCooldown(240, 'Daily loss limit reached'); // 4 hours
+      alertManager.sendAlert(`CIRCUIT BREAKER TRIGGERED: Daily loss limit reached (${account.daily_pnl}%). Bot paused for 60 minutes.`, 'HIGH').catch(err => logger.error({ error: err.message }, 'Failed to send alert'));
+      cooldownManager.startCooldown(60, 'Daily loss limit reached - 1 hour cooldown (micro account)');
       return { 
         ...decision, 
         decision: TradeAction.SKIP, 
@@ -75,7 +78,8 @@ export class RiskManager {
 
     if (account.loss_streak >= this.maxLossStreak) {
       logger.fatal({ streak: account.loss_streak }, '🚨 CIRCUIT BREAKER TRIGGERED: Consecutive loss streak reached.');
-      cooldownManager.startCooldown(240, 'Consecutive loss streak reached'); // 4 hours
+      alertManager.sendAlert(`CIRCUIT BREAKER TRIGGERED: Consecutive loss streak reached (${account.loss_streak} losses). Bot paused for 60 minutes.`, 'HIGH').catch(err => logger.error({ error: err.message }, 'Failed to send alert'));
+      cooldownManager.startCooldown(60, 'Consecutive loss streak reached - 1 hour cooldown (micro account)');
       return { 
         ...decision, 
         decision: TradeAction.SKIP, 
@@ -134,21 +138,36 @@ export class RiskManager {
       }
     }
 
-    // 2. Force Leverage Limit (up to 500x)
-    if (decision.leverage_suggestion > this.maxLeverage) {
-      decision.leverage_suggestion = this.maxLeverage;
+    // 2. Three-Tier Dynamic Risk Allocation based on account balance
+    const balance = account.available_balance || 0;
+    let maxRiskPct = this.MAX_RISK_PER_TRADE_PCT; // Default 2%
+    let finalMaxLeverage = this.maxLeverage;      // Default 10x
+    
+    if (balance < 20.0) {
+      maxRiskPct = 0.10;      // Tier 1 (Micro < $20): 10% risk to allow trading with $1-$10
+      finalMaxLeverage = 25;  // Tier 1: 25x leverage cap
+    } else if (balance < 100.0) {
+      maxRiskPct = 0.05;      // Tier 2 (Mini $20-$100): 5% risk
+      finalMaxLeverage = 20;  // Tier 2: 20x leverage cap
+    } else {
+      maxRiskPct = this.MAX_RISK_PER_TRADE_PCT; // Tier 3 (Normal >= $100): 2% risk
+      finalMaxLeverage = this.maxLeverage;      // Tier 3: 10x leverage cap
     }
 
-    // 3. Apply 2% Rule - Staged Allocation based on confidence
-    const stagedAllocation = this.getStagedAllocation(decision);
+    if (decision.leverage_suggestion > finalMaxLeverage) {
+      decision.leverage_suggestion = finalMaxLeverage;
+    }
+
+    // 3. Apply Risk Rule - Staged Allocation based on confidence
+    const stagedAllocation = this.getStagedAllocation(decision, balance);
     decision.position_size = this.calculatePositionSizeFromAllocation(stagedAllocation, decision.position_size);
 
-    // 4. Final 2% Rule Enforcement - Hard cap
-    if (stagedAllocation > this.MAX_RISK_PER_TRADE_PCT) {
+    // 4. Final Risk Rule Enforcement - Hard cap
+    if (stagedAllocation > maxRiskPct) {
       logger.warn({ 
         requested: `${(stagedAllocation * 100).toFixed(2)}%`,
-        max: `${(this.MAX_RISK_PER_TRADE_PCT * 100).toFixed(0)}%`
-      }, '⚠️ 2% RULE ENFORCED: Risk reduced to maximum allowed');
+        max: `${(maxRiskPct * 100).toFixed(0)}%`
+      }, '⚠️ RISK RULE ENFORCED: Risk reduced to maximum allowed');
     }
 
     return decision;
@@ -163,20 +182,26 @@ export class RiskManager {
    * MEDIUM: 60% of max_risk
    * LOW: 20% of max_risk
    */
-  getStagedAllocation(decision: AIDecision): number {
+  getStagedAllocation(decision: AIDecision, availableBalance?: number): number {
+    const balance = availableBalance || 0;
+    let maxRiskPct = this.MAX_RISK_PER_TRADE_PCT; // Default 2%
+    
+    if (balance > 0) {
+      if (balance < 20.0) maxRiskPct = 0.10;
+      else if (balance < 100.0) maxRiskPct = 0.05;
+    }
+
     const maxConsecutiveLoss = env.MAX_CONSECUTIVE_LOSS || 10;
     
     // Base risk calculation - conservative approach
-    // With MAX_CONSECUTIVE_LOSS=10: base = 5%
-    // But we cap at 2% MAX_RISK_PER_TRADE_PCT
     const maxRiskBase = Math.min(
       (1.0 / maxConsecutiveLoss) / 2,
-      this.MAX_RISK_PER_TRADE_PCT // ENFORCE 2% RULE
+      maxRiskPct
     );
 
     // Fallback if confidence is missing
     if (!decision.confidence) {
-      return Math.min(maxRiskBase * 0.5, this.MAX_RISK_PER_TRADE_PCT); // Conservative default
+      return Math.min(maxRiskBase * 0.5, maxRiskPct); // Conservative default
     }
 
     let multiplier = 0.2; // LOW confidence: 20% of base
@@ -185,14 +210,14 @@ export class RiskManager {
 
     const calculatedAllocation = maxRiskBase * multiplier;
 
-    // FINAL ENFORCEMENT: Never exceed 2% rule
-    const finalAllocation = Math.min(calculatedAllocation, this.MAX_RISK_PER_TRADE_PCT);
+    // FINAL ENFORCEMENT
+    const finalAllocation = Math.min(calculatedAllocation, maxRiskPct);
     
-    if (finalAllocation > this.MAX_RISK_PER_TRADE_PCT) {
+    if (finalAllocation > maxRiskPct) {
       logger.warn({ 
         requested: finalAllocation,
-        capped: this.MAX_RISK_PER_TRADE_PCT
-      }, '2% RULE: Allocation capped at maximum');
+        capped: maxRiskPct
+      }, 'RISK RULE: Allocation capped at maximum');
     }
 
     return finalAllocation;
@@ -204,14 +229,17 @@ export class RiskManager {
    */
   calculatePositionSizeFromAllocation(allocation: number, currentPositionSize: PositionSize): PositionSize {
     // Map allocation percentage to PositionSize enum
-    if (allocation >= 0.20) return PositionSize.NORMAL;
-    if (allocation >= 0.10) return PositionSize.REDUCED;
+    if (allocation >= 0.02) return PositionSize.NORMAL;
+    if (allocation >= 0.01) return PositionSize.REDUCED;
     return PositionSize.SMALL;
   }
 
   calculatePositionSize(equity: number, positionSize: PositionSize): number {
-    // ENFORCE 2% RULE: Maximum risk per trade
-    const safeMargin = equity * this.MAX_RISK_PER_TRADE_PCT;
+    let maxRiskPct = this.MAX_RISK_PER_TRADE_PCT;
+    if (equity < 20.0) maxRiskPct = 0.10;
+    else if (equity < 100.0) maxRiskPct = 0.05;
+    
+    const safeMargin = equity * maxRiskPct;
     
     switch (positionSize) {
       case PositionSize.NORMAL:
@@ -326,25 +354,36 @@ export class RiskManager {
   validatePositionSize(notional: number, equity: number, leverage: number): { valid: boolean; maxAllowed: number; reason?: string } {
     const marginUsed = notional / leverage;
     const riskPercent = marginUsed / equity;
+    
+    let maxRiskPct = this.MAX_RISK_PER_TRADE_PCT;
+    let absoluteMaxRiskPct = this.ABSOLUTE_MAX_RISK_PCT;
+    
+    if (equity < 20.0) {
+      maxRiskPct = 0.10;
+      absoluteMaxRiskPct = 0.15;
+    } else if (equity < 100.0) {
+      maxRiskPct = 0.05;
+      absoluteMaxRiskPct = 0.10;
+    }
 
-    if (riskPercent > this.ABSOLUTE_MAX_RISK_PCT) {
+    if (riskPercent > absoluteMaxRiskPct) {
       return {
         valid: false,
-        maxAllowed: equity * this.ABSOLUTE_MAX_RISK_PCT * leverage,
-        reason: `Position size ${(riskPercent * 100).toFixed(2)}% exceeds absolute max ${(this.ABSOLUTE_MAX_RISK_PCT * 100).toFixed(0)}%`
+        maxAllowed: equity * absoluteMaxRiskPct * leverage,
+        reason: `Position size ${(riskPercent * 100).toFixed(2)}% exceeds absolute max ${(absoluteMaxRiskPct * 100).toFixed(0)}%`
       };
     }
 
-    if (riskPercent > this.MAX_RISK_PER_TRADE_PCT) {
+    if (riskPercent > maxRiskPct) {
       logger.warn({
         risk: `${(riskPercent * 100).toFixed(2)}%`,
-        max: `${(this.MAX_RISK_PER_TRADE_PCT * 100).toFixed(0)}%`
-      }, '⚠️ Position exceeds 2% rule - consider reducing');
+        max: `${(maxRiskPct * 100).toFixed(0)}%`
+      }, '⚠️ Position exceeds risk rule - consider reducing');
     }
 
     return {
       valid: true,
-      maxAllowed: equity * this.MAX_RISK_PER_TRADE_PCT * leverage,
+      maxAllowed: equity * maxRiskPct * leverage,
     };
   }
 }
