@@ -473,7 +473,7 @@ Aggregator data market yang menggabungkan raw data dari Bitget dengan indikator 
 - **Active Position Filtering** — Filter posisi dengan `total ≠ 0` dan normalisasi field names
 - **Position Field Mapping** — Memetakan `holdSide` (arah posisi) dan `marginUsed` (`marginSize`/`margin`) dari Bitget ke format internal
 - **Virtual Balance Fallback** — Dalam PAPER mode dengan $0 balance, menyediakan virtual $1.00 untuk simulasi
-- **LIVE Mode Position Isolation** — Dalam LIVE mode, hanya posisi yang memiliki matching trade di session aktif yang dihitung (mencegah interferensi posisi manual)
+- **LIVE Mode Position Isolation** — Dalam LIVE mode, semua posisi Bitget riil dihitung, bukan hanya posisi session bot
 - **PAPER Mode Position Isolation** — Dalam PAPER mode, posisi riil di exchange diabaikan:
   - Mock positions dibangun dari `sessionTrades` di sesi aktif saat ini
   - Mock positions menyertakan `holdSide` dan `marginUsed` yang disimulasikan
@@ -832,16 +832,18 @@ Client untuk Ollama API yang mendukung dua mode generasi:
 
 ```bash
 # 1. Install dependencies
-npm install
+npm ci
 
 # 2. Setup environment variables
 cp .env.example .env
-# Edit .env dengan konfigurasi yang sesuai
+# Edit .env dengan konfigurasi yang sesuai; jangan commit secret
+# Default .env.example: TRADING_MODE=PAPER dan MOCK_AI=true
 
-# 3. Build
+# 3. Test dan build
+npm test
 npm run build
 
-# 4. Jalankan
+# 4. Jalankan setelah build
 npm start
 
 # Atau untuk development:
@@ -850,32 +852,16 @@ npm run dev
 
 ### Environment Variables
 
-| Variable | Deskripsi | Default |
-|----------|-----------|---------|
-| `NODE_ENV` | Environment | `development` |
-| `LOG_LEVEL` | Level logging | `info` |
-| `PORT` | Port monitoring API (Fastify) | `3000` |
-| `MONGODB_URI` | URI koneksi MongoDB | — (wajib) |
-| `OLLAMA_BASE_URL` | URL server Ollama | `http://localhost:11434` |
-| `OLLAMA_MODEL` | Model Ollama yang digunakan | `gemma:7b-instruct` (kode), `gemma4:latest` (.env.example) |
-| `MOCK_AI` | Aktifkan mock AI (tanpa Ollama) | `false` |
-| `BITGET_API_KEY` | API Key Bitget | — (wajib) |
-| `BITGET_SECRET_KEY` | Secret Key Bitget | — (wajib) |
-| `BITGET_PASSPHRASE` | Passphrase Bitget | — (wajib) |
-| `BITGET_BASE_URL` | Base URL Bitget API | `https://api.bitget.com` |
-| `TRADING_MODE` | Mode trading: `PAPER` (simulasi) atau `LIVE` | `PAPER` |
-| `MAX_POSITIONS` | Jumlah maksimal posisi aktif bersamaan | `1` |
-| `MAX_TRADE_ALLOCATION` | Hard cap persentase balance per trade (0.0-1.0) | `0.25` (25%) |
-| `MAX_CONSECUTIVE_LOSS` | Jumlah loss beruntun sebelum allocation minimum | `10` |
-| `MIN_TPSL_NOTIONAL` | Minimum notional agar SL/TP bisa terpasang (USDT) | `10` |
-| `TRADING_STRATEGY` | Strategi trading: `SCALPING` / `INTRADAY` / `SWING` | `INTRADAY` |
-| `SCAN_MODE` | Mode pemindaian market: `VIP` / `TOP20` / `HOT5` / `HOT20` / `HOT40` / `HOT60` / `HOT80` / `HOT100` / `ALL` | `VIP` |
-| `MAX_DRAWDOWN_PERCENT` | Batas maksimum drawdown harian (%) sebelum Circuit Breaker aktif | `20` |
-| `SCALP_MAX_HOLD_MINUTES` | Durasi hold maksimal (menit) untuk Scalping | `10` |
-| `SCALP_PROFIT_TARGET_PERCENT` | Target profit (%) untuk Scalping | `0.5` |
-| `SCALP_MAX_LOSS_PERCENT` | Batas loss mutlak (%) untuk Scalping | `0.3` |
-| `INTRADAY_PROFIT_TARGET_PERCENT` | Target profit (%) untuk Intraday | `1.5` |
-| `INTRADAY_MAX_LOSS_PERCENT` | Batas loss mutlak (%) untuk Intraday | `0.5` |
+Template aman: `.env.example`. **Jangan masukkan secret riil ke repository.**
+
+Panduan lengkap variabel wajib/opsional, default, risk setting, **PAPER vs LIVE**, dan setup lokal ada di [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
+
+Verifikasi command:
+
+```bash
+npm test
+npm run build
+```
 
 ---
 
@@ -890,7 +876,7 @@ npm run dev
 - [x] **OHLCV Data Pipeline** (Full candlestick data dari Bitget)
 - [x] **Bitget Futures API V2** (HMAC-SHA256, market orders, atomic SL/TP)
 - [x] **PAPER Mode Position Isolation** (mock positions dari session trades, bukan exchange riil)
-- [x] **LIVE Mode Position Isolation** (filter posisi by session trades)
+- [x] **LIVE Mode Position Isolation** (semua posisi Bitget riil dihitung)
 - [x] **Scan Mode System** (VIP / TOP20 / HOT5 / HOT20 / HOT40 / HOT60 / HOT80 / HOT100 / ALL — granular volume tiers + RWA filter)
 - [x] **Real-time Trinity Pulse** (Z-Score + Hurst + Regime terminal visualization)
 - [x] AI Decision Engine dengan Gemma 4
