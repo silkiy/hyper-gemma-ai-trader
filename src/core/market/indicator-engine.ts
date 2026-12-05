@@ -4,7 +4,7 @@ export class IndicatorEngine {
   /**
    * Simple Exponential Moving Average calculation
    */
-  calculateEMA(prices: number[], period: number): number {
+  calculateEMA(prices: readonly number[], period: number): number {
     if (prices.length < period) return prices[prices.length - 1] ?? 0;
     
     const k = 2 / (period + 1);
@@ -21,7 +21,7 @@ export class IndicatorEngine {
   /**
    * Relative Strength Index calculation
    */
-  calculateRSI(prices: number[], period: number = 14): number {
+  calculateRSI(prices: readonly number[], period: number = 14): number {
     if (prices.length <= period) return 50;
 
     let gains = 0;
@@ -46,7 +46,7 @@ export class IndicatorEngine {
   /**
    * Average True Range calculation
    */
-  calculateATR(highs: number[], lows: number[], closes: number[], period: number = 14): number {
+  calculateATR(highs: readonly number[], lows: readonly number[], closes: readonly number[], period: number = 14): number {
     if (closes.length <= period) return 0;
     
     let trSum = 0;
