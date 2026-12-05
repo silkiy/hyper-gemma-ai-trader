@@ -1,10 +1,20 @@
 import { Decimal } from 'decimal.js';
 
+function assertPositiveIntegerPeriod(period: number): void {
+  if (!Number.isInteger(period) || period < 1) {
+    throw new RangeError(`period must be a positive integer, received ${String(period)}`);
+  }
+}
+
 export class IndicatorEngine {
   /**
-   * Simple Exponential Moving Average calculation
+   * Simple Exponential Moving Average calculation.
+   * Returns the last price, or 0 for an empty series, when there is insufficient data.
+   *
+   * @throws {RangeError} If period is not a positive integer.
    */
   calculateEMA(prices: readonly number[], period: number): number {
+    assertPositiveIntegerPeriod(period);
     if (prices.length < period) return prices[prices.length - 1] ?? 0;
     
     const k = 2 / (period + 1);
@@ -19,9 +29,13 @@ export class IndicatorEngine {
   }
 
   /**
-   * Relative Strength Index calculation
+   * Relative Strength Index calculation.
+   * Returns 50 when there is insufficient data.
+   *
+   * @throws {RangeError} If period is not a positive integer.
    */
   calculateRSI(prices: readonly number[], period: number = 14): number {
+    assertPositiveIntegerPeriod(period);
     if (prices.length <= period) return 50;
 
     let gains = 0;
@@ -44,9 +58,16 @@ export class IndicatorEngine {
   }
 
   /**
-   * Average True Range calculation
+   * Average True Range calculation.
+   * Returns 0 when there is insufficient data.
+   *
+   * @throws {RangeError} If period is not a positive integer or input lengths differ.
    */
   calculateATR(highs: readonly number[], lows: readonly number[], closes: readonly number[], period: number = 14): number {
+    assertPositiveIntegerPeriod(period);
+    if (highs.length !== lows.length || highs.length !== closes.length) {
+      throw new RangeError('highs, lows, and closes must have the same length');
+    }
     if (closes.length <= period) return 0;
     
     let trSum = 0;

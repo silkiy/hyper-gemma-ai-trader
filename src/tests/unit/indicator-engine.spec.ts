@@ -61,4 +61,37 @@ describe('IndicatorEngine', () => {
       expect(atr.toString().split('.')[1]?.length).toBeGreaterThan(2);
     });
   });
+
+  describe('period validation', () => {
+    const invalidPeriods = [
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ];
+
+    it.each(invalidPeriods)('calculateEMA rejects invalid period %s', (period) => {
+      expect(() => indicatorEngine.calculateEMA([1, 2, 3, 4], period)).toThrow(RangeError);
+    });
+
+    it.each(invalidPeriods)('calculateRSI rejects invalid period %s', (period) => {
+      expect(() => indicatorEngine.calculateRSI([1, 2, 3, 4], period)).toThrow(RangeError);
+    });
+
+    it.each(invalidPeriods)('calculateATR rejects invalid period %s', (period) => {
+      expect(() => indicatorEngine.calculateATR([2, 3], [0, 1], [1, 2], period)).toThrow(RangeError);
+    });
+
+    it('accepts the smallest positive integer period', () => {
+      expect(indicatorEngine.calculateEMA([1, 2], 1)).toBe(2);
+      expect(indicatorEngine.calculateRSI([1, 2], 1)).toBe(100);
+      expect(indicatorEngine.calculateATR([2, 3], [0, 1], [1, 2], 1)).toBe(2);
+    });
+
+    it('rejects mismatched ATR input lengths', () => {
+      expect(() => indicatorEngine.calculateATR([2, 3], [0], [1, 2], 1)).toThrow(RangeError);
+    });
+  });
 });
