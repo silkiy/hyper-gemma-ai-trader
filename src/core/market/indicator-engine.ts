@@ -6,6 +6,13 @@ function assertPositiveIntegerPeriod(period: number): void {
   }
 }
 
+function calculateTrueRange(high: number, low: number, previousClose: number): number {
+  const highLow = high - low;
+  const highPreviousClose = Math.abs(high - previousClose);
+  const lowPreviousClose = Math.abs(low - previousClose);
+  return Math.max(highLow, highPreviousClose, lowPreviousClose);
+}
+
 export class IndicatorEngine {
   /**
    * Simple Exponential Moving Average calculation.
@@ -70,19 +77,15 @@ export class IndicatorEngine {
     }
     if (closes.length <= period) return 0;
     
-    let trSum = 0;
+    let trueRangeSum = 0;
     for (let i = closes.length - period; i < closes.length; i++) {
       const high = highs[i] ?? 0;
       const low = lows[i] ?? 0;
-      const prevClose = closes[i - 1] ?? 0;
-      
-      const hl = high - low;
-      const hpc = Math.abs(high - prevClose);
-      const lpc = Math.abs(low - prevClose);
-      trSum += Math.max(hl, hpc, lpc);
+      const previousClose = closes[i - 1] ?? 0;
+      trueRangeSum += calculateTrueRange(high, low, previousClose);
     }
     
-    return new Decimal(trSum / period).toNumber();
+    return new Decimal(trueRangeSum / period).toNumber();
   }
 }
 
