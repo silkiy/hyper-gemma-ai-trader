@@ -15,7 +15,7 @@ export class IndicatorEngine {
       ema = price * k + ema * (1 - k);
     }
     
-    return new Decimal(ema).toDecimalPlaces(2).toNumber();
+    return new Decimal(ema).toNumber();
   }
 
   /**
@@ -61,7 +61,7 @@ export class IndicatorEngine {
       trSum += Math.max(hl, hpc, lpc);
     }
     
-    return new Decimal(trSum / period).toDecimalPlaces(2).toNumber();
+    return new Decimal(trSum / period).toNumber();
   }
 }
 
